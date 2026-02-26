@@ -18,6 +18,7 @@ const RP_AP: ADI.AP_Address = .{ .address = .{ .v2 = 0x80000 } };
 adi: *ADI,
 core0_ap: ADI.Mem_AP,
 core1_ap: ADI.Mem_AP,
+riscv_dm_ap: ADI.Mem_AP,
 cores: ADI.Cortex_M.System(&.{
     CORE0_ID,
     CORE1_ID,
@@ -30,17 +31,21 @@ pub fn init(rp2350: *RP2350, probe: Probe) !void {
     rp2350.adi = adi;
     rp2350.core0_ap = try .init(adi, AP_CORE0);
     rp2350.core1_ap = try .init(adi, AP_CORE1);
+    rp2350.riscv_dm_ap = try .init(adi, AP_DM_RISCV);
 
-    rp2350.cores = .init(.{
+    rp2350.cores = try .init(.{
         rp2350.core0_ap.memory(),
         rp2350.core1_ap.memory(),
     });
 
     rp2350.target = .{
         .name = "RP2350",
-        .endian = .little,
-        .arch = .thumb,
-        .valid_cores = .with_ids(&.{ CORE0_ID, CORE1_ID }),
+        .cores = &.{
+            .{
+                .id = CORE0_ID,
+            },
+            CORE1_ID,
+        },
         .memory_map = comptime &.{
             .{ .offset = 0x10000000, .length = 2048 * 1024, .kind = .flash },
             .{ .offset = 0x20000000, .length = 256 * 1024, .kind = .ram },
@@ -67,9 +72,6 @@ pub fn init(rp2350: *RP2350, probe: Probe) !void {
         },
         .memory = rp2350.core0_ap.memory(),
         .debug = rp2350.cores.debug(),
-        .vtable = comptime &.{
-            .system_reset = system_reset,
-        },
     };
 }
 

@@ -8,17 +8,25 @@ const Cortex_M = @This();
 
 memory: Memory,
 
-pub fn attach(cortex_m: Cortex_M, should_halt: bool) !void {
+pub fn init(memory: Memory) !Cortex_M {
+    const cortex_m: Cortex_M = .{
+        .memory = memory,
+    };
+    cortex_m.reinit();
+    return cortex_m;
+}
+
+pub fn reinit(cortex_m: Cortex_M) !void {
     try regs.armv6m.DHCSR_0_15.write(cortex_m.memory, .{
         .C_DEBUGEN = 1,
         .C_MASKINTS = 0,
-        .C_HALT = @intFromBool(should_halt),
+        .C_HALT = 1,
         .C_STEP = 0,
         .DBGKEY = DHCSR_DEBUGKEY,
     });
 }
 
-pub fn detach(cortex_m: Cortex_M) !void {
+pub fn deinit(cortex_m: Cortex_M) !void {
     try regs.armv6m.DHCSR_0_15.write(cortex_m.memory, .{
         .C_DEBUGEN = 0,
         .C_MASKINTS = 0,
@@ -241,20 +249,24 @@ pub fn System(comptime core_ids: []const Debug.CoreId) type {
 
         cpus: [core_ids.len]Cortex_M,
 
-        pub fn init(memories: [core_ids.len]Memory) Self {
+        pub fn init(memories: [core_ids.len]Memory) !Self {
             var self: Self = undefined;
             inline for (0..core_ids.len) |i| {
-                self.cpus[i] = .{ .memory = memories[i] };
+                self.cpus[i] = try .init(memories[i]);
             }
             return self;
+        }
+
+        pub fn deinit(self: *Self) void {
+            inline for (0..core_ids.len) |i| {
+                self.cpus[i].detach();
+            }
         }
 
         pub fn debug(self: *Self) Debug {
             return .{
                 .ptr = self,
                 .vtable = &.{
-                    .attach = debug_attach,
-                    .detach = debug_detach,
                     .is_halted = debug_is_halted,
                     .halt = debug_halt,
                     .run = debug_run,
@@ -264,26 +276,6 @@ pub fn System(comptime core_ids: []const Debug.CoreId) type {
                     .write_register = debug_write_register,
                 },
             };
-        }
-
-        pub fn debug_attach(ptr: *anyopaque, core_id: Debug.CoreId, should_halt: bool) Debug.TargetedCommandError!void {
-            const self: *Self = @ptrCast(@alignCast(ptr));
-
-            inline for (core_ids, 0..) |current_id, i| {
-                if (current_id == core_id) {
-                    return self.cpus[i].attach(should_halt) catch error.CommandFailed;
-                }
-            } else return error.InvalidCore;
-        }
-
-        pub fn debug_detach(ptr: *anyopaque, core_id: Debug.CoreId) Debug.TargetedCommandError!void {
-            const self: *Self = @ptrCast(@alignCast(ptr));
-
-            inline for (core_ids, 0..) |current_id, i| {
-                if (current_id == core_id) {
-                    return self.cpus[i].detach() catch error.CommandFailed;
-                }
-            } else return error.InvalidCore;
         }
 
         pub fn debug_is_halted(ptr: *anyopaque, core_id: Debug.CoreId) Debug.TargetedCommandError!bool {

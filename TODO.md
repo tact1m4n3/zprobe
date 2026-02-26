@@ -1,0 +1,3 @@
+- arch, endian per core
+- execute code on any core
+- read/write registers per core

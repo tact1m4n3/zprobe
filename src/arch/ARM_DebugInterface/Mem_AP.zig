@@ -89,6 +89,13 @@ pub fn reinit(mem_ap: *Mem_AP) !void {
             .Priviledged = true,
             .Data = true,
         }),
+        .amba_apb2_or_apb3_bus,
+        .amba_apb4_or_apb5_bus,
+        => try regs.CSW.modify(mem_ap.adi, mem_ap.address, .{
+            .DbgSwEnable = true,
+            .SIZE = mem_ap.current_access_size,
+            .AddrInc = .single,
+        }),
         else => return error.Unimplemented,
     }
 }

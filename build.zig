@@ -100,6 +100,22 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(zprobe_exe);
 
+    inline for (&.{ "apps/rp2350_riscv_dm_dev.zig" }) |path| {
+        const name = std.fs.path.stem(path);
+        const app_exe = b.addExecutable(.{
+            .name = name,
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(path),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{
+                    .{ .name = "zprobe", .module = zprobe_mod },
+                },
+            }),
+        });
+        b.installArtifact(app_exe);
+    }
+
     const test_run = b.addRunArtifact(zprobe_test);
     const test_step = b.step("test", "Test zprobe");
     test_step.dependOn(&test_run.step);
