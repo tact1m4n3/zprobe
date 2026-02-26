@@ -20,47 +20,54 @@ pub const RegisterWriteError = InvalidCoreError || error{
     WriteFailed,
 };
 
+pub const CoreInfo = struct {
+    endian: std.builtin.Endian = .little,
+    arch: Arch,
+
+    // TODO: maybe make a tagged union with a custom variant or use a struct with
+    // decl literals (I would like to explore the latter one)
+    pub const Arch = enum {
+        thumb,
+        riscv32,
+    };
+};
+
 pub const Vtable = struct {
-    attach: *const fn (ptr: *anyopaque, core_id: CoreId, should_halt: bool) TargetedCommandError!void,
-    detach: *const fn (ptr: *anyopaque, core_id: CoreId) TargetedCommandError!void,
+    core_info: *const fn (ptr: *anyopaque, core_id: CoreId) ?CoreInfo,
 
     is_halted: *const fn (ptr: *anyopaque, core_id: CoreId) TargetedCommandError!bool,
-    halt: *const fn (ptr: *anyopaque, core_mask: CoreMask) CommandError!void,
-    run: *const fn (ptr: *anyopaque, core_mask: CoreMask) CommandError!void,
+    halt: *const fn (ptr: *anyopaque, core_select: CoreSelect) CommandError!void,
+    run: *const fn (ptr: *anyopaque, core_select: CoreSelect) CommandError!void,
 
-    reset: *const fn (ptr: *anyopaque, core_mask: CoreMask) CommandError!void,
-    halt_reset: *const fn (ptr: *anyopaque, core_mask: CoreMask) CommandError!void,
+    reset: *const fn (ptr: *anyopaque, core_select: CoreSelect) CommandError!void,
+    halt_reset: *const fn (ptr: *anyopaque, core_select: CoreSelect) CommandError!void,
 
     read_register: *const fn (ptr: *anyopaque, core_id: CoreId, reg: RegisterId) RegisterReadError!u64,
     write_register: *const fn (ptr: *anyopaque, core_id: CoreId, reg: RegisterId, value: u64) RegisterWriteError!void,
 };
 
-pub fn attach(debug: Debug, core_id: CoreId, should_halt: bool) TargetedCommandError!void {
-    return debug.vtable.attach(debug.ptr, core_id, should_halt);
-}
-
-pub fn detach(debug: Debug, core_id: CoreId) TargetedCommandError!void {
-    return debug.vtable.detach(debug.ptr, core_id);
+pub fn core_info(debug: Debug, core_id: CoreId) ?CoreInfo {
+    return debug.vtable.core_info(debug.ptr, core_id);
 }
 
 pub fn is_halted(debug: Debug, core_id: CoreId) TargetedCommandError!bool {
     return debug.vtable.is_halted(debug.ptr, core_id);
 }
 
-pub fn halt(debug: Debug, core_mask: CoreMask) CommandError!void {
-    return debug.vtable.halt(debug.ptr, core_mask);
+pub fn halt(debug: Debug, core_select: CoreSelect) CommandError!void {
+    return debug.vtable.halt(debug.ptr, core_select);
 }
 
-pub fn run(debug: Debug, core_mask: CoreMask) CommandError!void {
-    return debug.vtable.run(debug.ptr, core_mask);
+pub fn run(debug: Debug, core_select: CoreSelect) CommandError!void {
+    return debug.vtable.run(debug.ptr, core_select);
 }
 
-pub fn reset(debug: Debug, core_mask: CoreMask) CommandError!void {
-    return debug.vtable.reset(debug.ptr, core_mask);
+pub fn reset(debug: Debug, core_select: CoreSelect) CommandError!void {
+    return debug.vtable.reset(debug.ptr, core_select);
 }
 
-pub fn halt_reset(debug: Debug, core_mask: CoreMask) CommandError!void {
-    return debug.vtable.halt_reset(debug.ptr, core_mask);
+pub fn halt_reset(debug: Debug, core_select: CoreSelect) CommandError!void {
+    return debug.vtable.halt_reset(debug.ptr, core_select);
 }
 
 pub fn read_register(debug: Debug, core_id: CoreId, reg: RegisterId) RegisterReadError!u64 {
@@ -71,61 +78,17 @@ pub fn write_register(debug: Debug, core_id: CoreId, reg: RegisterId, value: u64
     return debug.vtable.write_register(debug.ptr, core_id, reg, value);
 }
 
-pub const CoreId = enum(u6) {
-    _,
+pub const CoreId = u16;
 
-    pub const boot: CoreId = @enumFromInt(0);
+pub const CoreSelect = union(enum) {
+    all,
+    id: CoreId,
 
-    pub fn num(n: u6) CoreId {
-        return @enumFromInt(n);
-    }
-};
-
-pub const CoreMask = enum(u64) {
-    _,
-
-    pub const empty: CoreMask = @enumFromInt(0);
-    pub const all: CoreMask = @enumFromInt(std.math.maxInt(u64));
-    pub const boot: CoreMask = .with_id(.boot);
-
-    pub fn with_id(id: CoreId) CoreMask {
-        return @enumFromInt(@as(u64, 1) << @intFromEnum(id));
-    }
-
-    pub fn with_ids(ids: []const CoreId) CoreMask {
-        var mask: u64 = 0;
-        for (ids) |n| {
-            mask |= @as(u64, 1) << @intFromEnum(n);
-        }
-        return @enumFromInt(mask);
-    }
-
-    pub fn is_selected(self: CoreMask, id: CoreId) bool {
-        return @intFromEnum(self) & (@as(u64, 1) << @intFromEnum(id)) != 0;
-    }
-
-    pub fn contains_any(self: CoreMask, other: CoreMask) bool {
-        return @intFromEnum(self) & @intFromEnum(other) != 0;
-    }
-
-    pub fn contains_all(self: CoreMask, other: CoreMask) bool {
-        return @intFromEnum(self) & @intFromEnum(other) == @intFromEnum(other);
-    }
-
-    pub fn combine(self: CoreMask, other: CoreMask) CoreMask {
-        return @enumFromInt(@intFromEnum(self) | @intFromEnum(other));
-    }
-
-    pub fn subtract(self: CoreMask, other: CoreMask) CoreMask {
-        return @enumFromInt(@intFromEnum(self) & ~@intFromEnum(other));
-    }
-
-    pub fn apply_mask(self: CoreMask, mask: CoreMask) CoreMask {
-        return @enumFromInt(@intFromEnum(self) & @intFromEnum(mask));
-    }
-
-    pub fn invert(self: CoreMask) CoreMask {
-        return @enumFromInt(~@intFromEnum(self));
+    pub fn is(core_select: CoreSelect, id: CoreId) bool {
+        return switch (core_select) {
+            .all => true,
+            .id => |selected_id| selected_id == id,
+        };
     }
 };
 

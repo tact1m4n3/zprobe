@@ -38,9 +38,6 @@ pub fn init(rp2350: *RP2350, probe: Probe) !void {
 
     rp2350.target = .{
         .name = "RP2350",
-        .endian = .little,
-        .arch = .thumb,
-        .valid_cores = .with_ids(&.{ CORE0_ID, CORE1_ID }),
         .memory_map = comptime &.{
             .{ .offset = 0x10000000, .length = 2048 * 1024, .kind = .flash },
             .{ .offset = 0x20000000, .length = 256 * 1024, .kind = .ram },
@@ -67,55 +64,9 @@ pub fn init(rp2350: *RP2350, probe: Probe) !void {
         },
         .memory = rp2350.core0_ap.memory(),
         .debug = rp2350.cores.debug(),
-        .vtable = comptime &.{
-            .system_reset = system_reset,
-        },
     };
 }
 
-pub fn deinit(rp2040: *RP2350) void {
-    rp2040.target.deinit();
-}
-
-fn system_reset(target: *Target) Target.ResetError!void {
-    // NOTE: Currently broken. Leads to weird behaviour
-    const rp2350: *RP2350 = @fieldParentPtr("target", target);
-    for (0..10) |i| {
-        std.log.debug("attempt {} to reset RP2350", .{i});
-        do_system_reset(rp2350) catch {
-            std.log.info("failed to reset RP2350... attempt {}", .{i});
-            continue;
-        };
-        break;
-    } else return error.ResetFailed;
-}
-
-fn do_system_reset(rp2350: *RP2350) !void {
-    const CTRL: u64 = 0;
-    const RESCUE_RESTART: u32 = 0x8000_0000;
-
-    const backup_ctrl_stat = try rp2350.adi.dp_reg_read(.default, ADI.regs.dp.CTRL_STAT.addr);
-
-    // reset system
-    var ctrl = try rp2350.adi.ap_reg_read(RP_AP, CTRL);
-    try rp2350.adi.ap_reg_write(RP_AP, CTRL, ctrl | RESCUE_RESTART);
-    ctrl = try rp2350.adi.ap_reg_read(RP_AP, CTRL);
-    try rp2350.adi.ap_reg_write(RP_AP, CTRL, ctrl & ~RESCUE_RESTART);
-
-    // after full chip reset, we should reinit adi and mem aps
-    try rp2350.adi.reinit();
-
-    try rp2350.adi.dp_reg_write(.default, ADI.regs.dp.CTRL_STAT.addr, backup_ctrl_stat);
-
-    try rp2350.core0_ap.reinit();
-    try rp2350.core1_ap.reinit();
-
-    rp2350.target.attached_cores = .empty;
-    rp2350.target.halted_cores = .empty;
-
-    // take the boot core out of rescue mode
-    try rp2350.target.halt_reset(.boot);
-
-    var dummy_buf: [1]u32 = undefined;
-    try rp2350.target.memory.read_u32(0x2000_0000, &dummy_buf);
+pub fn deinit(rp2350: *RP2350) void {
+    rp2350.cores.deinit();
 }
