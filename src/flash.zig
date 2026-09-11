@@ -55,14 +55,12 @@ pub fn load_elf(
     if (options.run_method) |run_method| switch (run_method) {
         .reboot => try target.reset(.all),
         .call_entry => {
-            try target.write_register(.boot, .instruction_pointer, options.elf_info.header.entry);
-            try target.run(.all);
+            try target.exec(options.elf_info.header.entry, 0);
         },
     } else if (flash_only) {
         try target.reset(.all);
     } else if (ram_only) {
-        try target.write_register(.boot, .instruction_pointer, options.elf_info.header.entry);
-        try target.run(.all);
+        try target.exec(options.elf_info.header.entry, 0);
     } else unreachable; // branch checked earlier
 }
 

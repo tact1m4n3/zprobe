@@ -32,10 +32,16 @@ pub const ResetError = error{
     ResetFailed,
 };
 
+pub const ExecError = error{
+    ExecFailed,
+};
+
 pub const Vtable = struct {
     /// Brings the target to a known state making it ready to be flashed. All
     /// cores should be halted after this command.
     system_reset: *const fn (target: *Target) ResetError!void,
+    /// Execute custom code routine.
+    exec: ?*const fn (target: *Target, ip: u64, sp: u64) ExecError!void = null,
 };
 
 pub fn deinit(target: *Target) void {
@@ -51,6 +57,17 @@ pub fn deinit(target: *Target) void {
 /// must run after this commnad.
 pub fn system_reset(target: *Target) ResetError!void {
     try target.vtable.system_reset(target);
+}
+
+pub fn exec(target: *Target, ip: u64, sp: u64) ExecError!void {
+    if (target.vtable.exec) |exec_fn| {
+        try exec_fn(target, ip, sp);
+    } else {
+        target.halt(.all) catch return error.ExecFailed;
+        target.write_register(.boot, .instruction_pointer, ip) catch return error.ExecFailed;
+        target.write_register(.boot, .stack_pointer, sp) catch return error.ExecFailed;
+        target.run(.all) catch return error.ExecFailed;
+    }
 }
 
 /// Returns true if the core is halted.

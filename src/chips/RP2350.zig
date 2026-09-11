@@ -15,6 +15,9 @@ const AP_CORE1: ADI.AP_Address = .{ .address = .{ .v2 = 0x04000 } };
 const AP_DM_RISCV: ADI.AP_Address = .{ .address = .{ .v2 = 0x0a000 } };
 const RP_AP: ADI.AP_Address = .{ .address = .{ .v2 = 0x80000 } };
 
+const WATCHDOG_OFFSET: u32 = 0x400d8000;
+const SCRATCH4_OFFSET: u32 = WATCHDOG_OFFSET + 0x1c;
+
 adi: *ADI,
 core0_ap: ADI.Mem_AP,
 core1_ap: ADI.Mem_AP,
@@ -69,6 +72,7 @@ pub fn init(rp2350: *RP2350, probe: Probe) !void {
         .debug = rp2350.cores.debug(),
         .vtable = comptime &.{
             .system_reset = system_reset,
+            .exec = exec,
         },
     };
 }
@@ -118,4 +122,16 @@ fn do_system_reset(rp2350: *RP2350) !void {
 
     var dummy_buf: [1]u32 = undefined;
     try rp2350.target.memory.read_u32(0x2000_0000, &dummy_buf);
+}
+
+fn exec(target: *Target, ip: u64, sp: u64) Target.ExecError!void {
+    _ = sp;
+    const rp2350: *RP2350 = @fieldParentPtr("target", target);
+    rp2350.core0_ap.write_u32(SCRATCH4_OFFSET, &.{
+        0xb007c0d3,
+        @as(u32, @truncate(ip)) ^ 0x4ff83f2d,
+        0x1000,
+        @as(u32, @truncate(ip)),
+    }) catch return error.ExecFailed;
+    rp2350.target.reset(.all) catch return error.ExecFailed;
 }
