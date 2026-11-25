@@ -56,6 +56,7 @@ fn main_impl(allocator: std.mem.Allocator, feedback: *Feedback, command: cli.Com
     switch (command) {
         .list => |args| try list_impl(args),
         .load => |args| try load_impl(allocator, feedback, args),
+        .monitor => |args| try monitor_impl(allocator, feedback, args),
     }
 }
 
@@ -186,5 +187,50 @@ fn load_impl(allocator: std.mem.Allocator, feedback: *Feedback, args: cli.Comman
             try writer.interface.writeAll(buf[0..n]);
             std.Thread.sleep(10 * std.time.ns_per_ms);
         }
+    }
+}
+
+fn monitor_impl(allocator: std.mem.Allocator, feedback: *Feedback, args: cli.Command.Monitor) !void {
+    try feedback.update("Connecting to probe");
+    var probe: zprobe.Probe = try .create(allocator, .{});
+    defer probe.destroy(allocator);
+
+    try probe.attach(args.speed);
+    defer probe.detach();
+
+    try feedback.update("Initializing target");
+    var chip: AnyChip = undefined;
+    try chip.init(args.chip, probe);
+    defer chip.deinit();
+    const target = chip.target();
+
+    try feedback.update("Reading ELF");
+    const elf_file = try std.fs.cwd().openFile(args.elf_file, .{});
+    defer elf_file.close();
+
+    var elf_file_reader_buf: [4096]u8 = undefined;
+    var elf_file_reader = elf_file.reader(&elf_file_reader_buf);
+    var elf_info: zprobe.elf.Info = try .init(allocator, &elf_file_reader);
+    defer elf_info.deinit(allocator);
+
+    try feedback.update("Initializing RTT host");
+    var rtt_host: zprobe.RTT_Host = try .init(allocator, target, .{
+        .progress = feedback.progress(),
+        .location_hint = .{ .with_elf = .{
+            .elf_info = elf_info,
+            .elf_file_reader = &elf_file_reader,
+        } },
+    });
+    defer rtt_host.deinit(allocator);
+
+    try feedback.end();
+
+    const stdout: std.fs.File = .stdout();
+    var writer = stdout.writer(&.{});
+    var buf: [1024]u8 = undefined;
+    while (!signal.should_exit) {
+        const n = try rtt_host.read(target, 0, &buf);
+        try writer.interface.writeAll(buf[0..n]);
+        std.Thread.sleep(10 * std.time.ns_per_ms);
     }
 }

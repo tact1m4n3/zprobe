@@ -7,6 +7,7 @@ const zprobe = @import("zprobe");
 pub const Command = union(CommandList) {
     list: List,
     load: Load,
+    monitor: Monitor,
 
     pub const List = struct {
         request: Request,
@@ -33,9 +34,17 @@ pub const Command = union(CommandList) {
         rtt: bool,
     };
 
+    pub const Monitor = struct {
+        /// Owned
+        elf_file: []const u8,
+        speed: zprobe.Probe.Speed,
+        chip: ChipTag,
+    };
+
     pub fn deinit(command: Command, allocator: std.mem.Allocator) void {
         switch (command) {
             .load => |load_cmd| allocator.free(load_cmd.elf_file),
+            .monitor => |monitor_cmd| allocator.free(monitor_cmd.elf_file),
             else => {},
         }
     }
@@ -176,12 +185,61 @@ pub fn parse_args(allocator: std.mem.Allocator) !?Command {
                 .elf_file = elf_file_duped,
             } };
         },
+        .monitor => {
+            var monitor_diag: clap.Diagnostic = .{};
+            var monitor_res = clap.parseEx(clap.Help, &params.monitor, .{
+                .SPEED = speed_parser,
+                .CHIP = enumeration_parser(ChipTag, error{InvalidChip}, error.InvalidChip),
+                .ELF_FILE = clap.parsers.string,
+            }, &args_iter, .{
+                .diagnostic = &monitor_diag,
+                .allocator = allocator,
+            }) catch |err| {
+                switch (err) {
+                    error.InvalidSpeed => try writer.interface.writeAll("Invalid protocol speed. Valid examples: 10MHz, 100kHz.\n"),
+                    error.InvalidChip => try writer.interface.writeAll("Invalid chip. Run `zprobe list chips` for a list of all supported chips.\n"),
+                    else => try monitor_diag.report(&writer.interface, err),
+                }
+                try print_command_help(&writer.interface, "monitor");
+                return err;
+            };
+            defer monitor_res.deinit();
+
+            if (monitor_res.args.help != 0) {
+                try print_command_help(&writer.interface, "monitor");
+                return null;
+            }
+
+            const elf_file = monitor_res.positionals[0] orelse {
+                try writer.interface.writeAll("No ELF specified.\n");
+                try print_command_help(&writer.interface, "monitor");
+                return error.Missing_ELF;
+            };
+            const elf_file_duped = try allocator.dupe(u8, elf_file);
+            errdefer allocator.free(elf_file_duped);
+
+            const speed: zprobe.Probe.Speed = monitor_res.args.speed orelse .mhz(10);
+
+            const chip = monitor_res.args.chip orelse {
+                try writer.interface.writeAll("No chip specified. Use the `--chip <CHIP>` option to choose one. " ++
+                    "Run `zprobe list chips` for a list of all supported chips.\n");
+                try print_command_help(&writer.interface, "load");
+                return error.MissingChip;
+            };
+
+            return .{ .monitor = .{
+                .speed = speed,
+                .chip = chip,
+                .elf_file = elf_file_duped,
+            } };
+        },
     }
 }
 
 pub const CommandList = enum {
     list,
     load,
+    monitor,
 };
 
 pub const ChipTag = enum {
@@ -192,6 +250,7 @@ pub const ChipTag = enum {
 const command_descriptions = struct {
     pub const list = "List stuff like connected probes or supported chips.";
     pub const load = "Load an ELF onto the target, maybe execute it and maybe print RTT logs.";
+    pub const monitor = "Monitor the target, printing RTT logs.";
 };
 
 const params = struct {
@@ -214,6 +273,14 @@ const params = struct {
         \\--chip <CHIP>       Set the chip of your target.
         \\--run-method <RUN>  How should this image be ran? Valid options: `call_entry`, `reboot`.
         \\--rtt               Print RTT logs after loading the image.
+        \\<ELF_FILE>          File to load
+        \\
+    );
+
+    const monitor = clap.parseParamsComptime(
+        \\-h, --help          Display this help and exit.
+        \\--speed <SPEED>     Set the protocol speed for the probe. Must be suffixed by kHz or MHz. Defaults to 10MHz.
+        \\--chip <CHIP>       Set the chip of your target.
         \\<ELF_FILE>          File to load
         \\
     );
